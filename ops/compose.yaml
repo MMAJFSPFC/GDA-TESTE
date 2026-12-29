@@ -1,0 +1,57 @@
+name: ${COMPOSE_PROJECT_NAME:-gda-vps-update}
+services:
+  postgres:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gda_admin
+      POSTGRES_DB: gda
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?Execute scripts/configure.py}
+      GDA_APP_PASSWORD: ${PG_APP_PASSWORD:?Execute scripts/configure.py}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./init-postgres.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U gda_admin -d gda']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    mem_limit: 512m
+    networks: [database]
+  app:
+    image: ${COMPOSE_PROJECT_NAME:-gda-vps-update}-app:1.0.9-vps.1
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGDATABASE: gda
+      PGUSER: gda_app
+      PGPASSWORD: ${PG_APP_PASSWORD:?Execute scripts/configure.py}
+      PG_POOL_MAX: '8'
+    ports:
+      - '127.0.0.1:${APP_BIND_PORT:-18474}:3000'
+    volumes:
+      - ../imports:/imports:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    networks: [database, frontend]
+volumes:
+  postgres_data:
+networks:
+  database:
+    internal: true
+  frontend: {}
