@@ -1,0 +1,9 @@
+import React,{useEffect,useRef} from 'react';
+import {moneyTotal} from '../../shared/productValues.ts';
+export interface PriceForm {pricePerUnit?:string;pricePerBox?:string}
+export function PriceFields({value,factor,onChange}:{value:PriceForm;factor:number;onChange:(patch:PriceForm)=>void}){
+ const previous=useRef(factor);
+ useEffect(()=>{if(previous.current!==factor){previous.current=factor;if(value.pricePerUnit&&factor>0)onChange({pricePerBox:String(moneyTotal(factor,Number(value.pricePerUnit)))});}},[factor,value.pricePerUnit,onChange]);
+ const set=(field:'pricePerUnit'|'pricePerBox',raw:string)=>{if(!raw){onChange({pricePerUnit:'',pricePerBox:''});return;}const n=Number(raw);if(!Number.isFinite(n)||factor<=0){onChange({[field]:raw});return;}onChange(field==='pricePerUnit'?{pricePerUnit:raw,pricePerBox:String(moneyTotal(factor,n))}:{pricePerBox:raw,pricePerUnit:String(Number((n/factor).toFixed(10)))});};
+ return <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3"><label className="text-xs font-semibold">VALOR POR UNIDADE (OPCIONAL)<input aria-label="VALOR POR UNIDADE" className="w-full border rounded px-3 py-2 mt-1" type="number" min="0" max="10000000" step="0.0000000001" value={value.pricePerUnit||''} onChange={e=>set('pricePerUnit',e.target.value)} placeholder="NÃO INFORMADO"/></label><label className="text-xs font-semibold">VALOR POR CAIXA (OPCIONAL)<input aria-label="VALOR POR CAIXA" className="w-full border rounded px-3 py-2 mt-1" type="number" min="0" max="10000000" step="0.01" value={value.pricePerBox||''} onChange={e=>set('pricePerBox',e.target.value)} placeholder="NÃO INFORMADO"/></label><p className="text-xs text-slate-500 sm:col-span-2">Os valores são convertidos conforme a quantidade por caixa. Deixe em branco se não houver preço cadastrado.</p></div>;
+}

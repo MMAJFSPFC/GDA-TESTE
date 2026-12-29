@@ -1,0 +1,10 @@
+import React from 'react';
+import type {StockSummaryItem} from '../types/wms';
+import {formatMoney,formatPrice,stockValues,moneyTotal,baseUnitLabel} from '../../shared/productValues.ts';
+import {formatQty} from '../utils/formatters';
+export interface ValueScope {productId:string;quantityUnits:number;context?:string}
+export function ReportValuesPanel({products,scope}:{products:StockSummaryItem[];scope:ValueScope[]}){
+ const catalog=new Map(products.map(p=>[p.id,p])),groups=new Map<string,ValueScope>();
+ for(const row of scope){const key=row.productId+'|'+(row.context||'');const old=groups.get(key);groups.set(key,{...row,quantityUnits:(old?.quantityUnits||0)+row.quantityUnits});}
+ return <section className="bg-white border rounded-lg p-4 space-y-2"><h3 className="font-bold text-sm">VALORES DOS PRODUTOS DO RELATÓRIO</h3><p className="text-xs text-slate-500">Preços do cadastro atual. O total da quantidade filtrada e o valor de todo o estoque atual (NORMAL + GDA + IMPRÓPRIO) são apresentados separadamente. Sem preço cadastrado, o valor não é estimado.</p><div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr>{['PRODUTO','CONTEXTO','QTD. NA UNIDADE BASE','VALOR/UNIDADE','VALOR/CAIXA','TOTAL DA QUANTIDADE','VALOR ESTOQUE ATUAL'].map(h=><th className="p-2 text-left" key={h}>{h}</th>)}</tr></thead><tbody>{[...groups.values()].map((r,i)=>{const p=catalog.get(r.productId),v=p?stockValues(p):null;return <tr key={i} className="border-t"><td className="p-2">{p?.name||'PRODUTO NÃO LOCALIZADO'}</td><td className="p-2">{r.context||'—'}</td><td className="p-2">{formatQty(r.quantityUnits)} {p?baseUnitLabel(p):'UN'}</td><td className="p-2">{formatPrice(v?.pricePerUnit)}</td><td className="p-2">{formatMoney(v?.pricePerBox)}</td><td className="p-2">{formatMoney(moneyTotal(r.quantityUnits,v?.pricePerUnit))}</td><td className="p-2">{formatMoney(v?.stockValue)}</td></tr>;})}</tbody></table>{!groups.size&&<p className="text-xs p-3">Nenhum produto nos filtros do relatório.</p>}</div></section>;
+}

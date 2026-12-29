@@ -1,0 +1,9 @@
+import React,{useEffect,useState} from 'react';
+import {apiFetch} from '../utils/api';
+import {useAuth} from '../context/AuthContext';
+import type {StockSummaryItem} from '../types/wms';
+export function DeleteProductPanel(){
+ const {notify,bumpRevision,dataRevision}=useAuth();const [products,setProducts]=useState<StockSummaryItem[]>([]),[q,setQ]=useState(''),[busy,setBusy]=useState(false);
+ useEffect(()=>{apiFetch<{products:StockSummaryItem[]}>('/api/products').then(r=>setProducts(r.products)).catch(e=>notify('error',e.message));},[dataRevision,notify]);
+ return <section className="bg-white border rounded-lg p-5 space-y-4"><h2 className="font-bold">Excluir produto cadastrado</h2><p className="text-sm text-slate-600">Somente administradores. Produtos com saldo ou conferências pendentes precisam ser regularizados antes da exclusão. O histórico de movimentações é preservado.</p><input className="border rounded px-3 py-2 w-full" value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar por nome, código ou EAN"/><div className="max-h-96 overflow-auto">{products.filter(p=>`${p.name} ${p.entryCode} ${p.exitCode} ${p.ean}`.toLowerCase().includes(q.toLowerCase())).map(p=><div key={p.id} className="flex gap-3 justify-between items-center border-b py-3 text-sm"><div>{p.name}<p className="text-xs text-slate-500">{p.entryCode} · {p.exitCode} · {p.ean}</p></div><button disabled={busy} className="text-red-700 border border-red-200 rounded px-3 py-2 disabled:opacity-50" onClick={async()=>{if(!window.confirm(`Excluir o cadastro de ${p.name}? O histórico será preservado.`))return;setBusy(true);try{await apiFetch(`/api/products/${p.id}`,{method:'DELETE'});notify('success','Produto excluído do cadastro ativo.');bumpRevision();}catch(e){notify('error',e instanceof Error?e.message:'Erro ao excluir.');}finally{setBusy(false);}}}>Excluir produto</button></div>)}</div></section>;
+}
