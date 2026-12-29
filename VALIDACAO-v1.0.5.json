@@ -1,0 +1,49 @@
+{
+  "version": "1.0.5-vps.1",
+  "prepared_date_brazil": "2026-12-17",
+  "production_changed": false,
+  "real_customer_database_accessed": false,
+  "source_baseline": "GDA-Homologacao-v1.0.4.zip",
+  "checks": {
+    "typescript": "passed",
+    "vite_build": "passed",
+    "node_tests": {
+      "total": 41,
+      "passed": 40,
+      "skipped": 1,
+      "failed": 0,
+      "skip_reason": "Optional compatibility check with real customer backup: no customer dump in this workspace"
+    },
+    "installer_isolation_and_flow": {
+      "passed": 12
+    },
+    "promotion_receipt_and_configuration_guards": {
+      "passed": 4
+    },
+    "browser": {
+      "passed": true,
+      "javascript_errors": 0,
+      "scenarios": [
+        "4 repeated items across 2 direct XML files without EAN: one manual mapping; source quantities/units preserved; 100 canonical units deducted",
+        "4 repeated items across 2 conference XML files without EAN: one manual mapping and correction control; no stock deduction before conference",
+        "Load product total 100 UN = 2 CX; product groups within each invoice; PDF and Excel downloads",
+        "Admin Settings load filter, selection, deletion and invoice release with unchanged stock",
+        "Barcode entry defaults to box/stock package; physical 1 CX converts to 50 UN"
+      ]
+    }
+  },
+  "security_dependency_audit": {
+    "production_dependencies": {
+      "high": 1,
+      "critical": 0
+    },
+    "preexisting_alert": "xlsx",
+    "resolved_in_this_release": false
+  },
+  "limits": [
+    "Automated validation used a separate local PostgreSQL database and synthetic XMLs. VPS installation and operator acceptance remain pending.",
+    "Counts require the correct units-per-box value in each product registration.",
+    "Deleting a load removes the grouping; it does not reverse posted stock movements.",
+    "Manual product propagation is restricted to equivalent unresolved rows in the current open batch."
+  ]
+}
