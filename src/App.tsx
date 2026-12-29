@@ -98,6 +98,16 @@ function WmsShell() {
         <ReportsPage initialInvoice={navContext.invoice} onClearContext={clearContext} />
       )}
       {effectivePage === 'settings' && <SettingsPage />}
+      {effectivePage === 'update-test' && (
+        <div className="bg-white border border-slate-200 rounded-lg p-6 max-w-2xl space-y-2">
+          <h1 className="font-display text-xl font-semibold text-slate-900">
+            Teste de Atualização
+          </h1>
+          <p className="text-sm text-slate-600">
+            Menu de teste de atualização carregado com sucesso.
+          </p>
+        </div>
+      )}
     </Layout>
   );
 }

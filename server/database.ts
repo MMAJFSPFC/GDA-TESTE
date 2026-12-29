@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { store as adminDb, ensureSchema } from './postgresDocumentStore.ts';
+import { store as adminDb, ensureSchema, isMemoryStore } from './postgresDocumentStore.ts';
 import type { DocumentData, Transaction, WriteBatch } from './postgresDocumentStore.ts';
 import type * as Store from './postgresDocumentStore.ts';
 
@@ -265,12 +265,60 @@ export async function recomputePositionStatus(positionCode: string): Promise<voi
 
 let initializedPromise: Promise<void> | null = null;
 
+async function seedMemoryPreviewData(): Promise<void> {
+  const now = new Date().toISOString();
+  const batch = adminDb.batch();
+  const devPassword = process.env.DEV_ADMIN_PASSWORD || 'admin12345678';
+  batch.set(adminDb.collection(COLLECTIONS.users).doc('dev-admin'), {
+    id: 'dev-admin',
+    name: 'Admin',
+    email: 'admin@armazem.com.br',
+    role: 'admin',
+    active: true,
+    passwordHash: hashPassword(devPassword),
+    createdAt: now,
+  });
+  for (const [code, name] of [
+    ['CX', 'Caixa'],
+    ['UN', 'Unidade'],
+    ['FD', 'Fardo'],
+    ['PCT', 'Pacote'],
+  ]) {
+    batch.set(adminDb.collection(COLLECTIONS.units).doc(code), { id: code, code, name, active: true });
+  }
+  for (const [name, direction, stockPool] of [
+    ['Compra', 'entry', 'normal'],
+    ['Devolução', 'entry', 'normal'],
+    ['Estoque GDA', 'entry', 'resale'],
+    ['Impróprios', 'entry', 'improper'],
+    ['Venda', 'exit', 'normal'],
+    ['Transferência', 'exit', 'normal'],
+  ]) {
+    batch.set(adminDb.collection(COLLECTIONS.movementTypes).doc(name), {
+      id: name,
+      name,
+      direction,
+      active: true,
+      stockPool,
+    });
+  }
+  batch.set(adminDb.collection(COLLECTIONS.settings).doc('expiry_alert_1'), {
+    key: 'expiry_alert_1',
+    value: '30',
+  });
+  await batch.commit();
+}
+
 export async function initDatabase(): Promise<void> {
   if (initializedPromise) return initializedPromise;
   initializedPromise = (async () => {
     await ensureSchema();
     const users = await db.collection(COLLECTIONS.users).get();
     if (users.empty || !users.docs.some(d => d.data().active && d.data().role === 'admin')) {
+      if (isMemoryStore) {
+        await seedMemoryPreviewData();
+        return;
+      }
       throw new Error('Banco sem administrador ativo. Importe e verifique o backup antes de iniciar. Nenhum usuário padrão será criado.');
     }
   })().catch(err => { initializedPromise = null; throw err; });

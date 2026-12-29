@@ -10,21 +10,133 @@ export type WhereFilterOp = '==' | '>' | '>=' | '<' | '<=' | 'array-contains';
 type Executor = Pick<Pool, 'query'> | PoolClient;
 type Operation = { kind: 'set' | 'update' | 'delete'; ref: DocumentReference; data?: DocumentData; merge?: boolean };
 const WRITE_LOCK = 719402811;
+const hasPgConfig = Boolean(
+  process.env.DATABASE_URL ||
+  process.env.PGHOST ||
+  process.env.PGDATABASE ||
+  process.env.PGUSER ||
+  process.env.PGPASSWORD ||
+  process.env.PG_PASSWORD_FILE
+);
+export const isMemoryStore = !hasPgConfig && process.env.NODE_ENV !== 'production';
+
+const memoryCollections = new Map<string, Map<string, DocumentData>>();
+let memoryTxQueue: Promise<unknown> = Promise.resolve();
+let memoryNoticeLogged = false;
+
+function getMemoryCollection(name: string): Map<string, DocumentData> {
+  let col = memoryCollections.get(name);
+  if (!col) {
+    col = new Map<string, DocumentData>();
+    memoryCollections.set(name, col);
+  }
+  return col;
+}
+
+function getPathValue(doc: DocumentData, fieldPath: string): unknown {
+  const parts = fieldPath.split('.');
+  let current: unknown = doc;
+  for (const part of parts) {
+    if (current === null || current === undefined || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+    if (!Object.hasOwn(current as Record<string, unknown>, part)) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function jsonTypeOf(val: unknown): string {
+  if (val === null) return 'null';
+  if (Array.isArray(val)) return 'array';
+  return typeof val;
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    return a.every((item, idx) => deepEqual(item, b[idx]));
+  }
+  const aKeys = Object.keys(a as Record<string, unknown>);
+  const bKeys = Object.keys(b as Record<string, unknown>);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    (key) =>
+      Object.hasOwn(b as Record<string, unknown>, key) &&
+      deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+  );
+}
+
+function compareJsonValues(a: unknown, b: unknown): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b);
+  const sa = JSON.stringify(a);
+  const sb = JSON.stringify(b);
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+async function memoryQuery(sql: string, params?: unknown[]): Promise<{ rows: any[] }> {
+  const trimmed = sql.trim();
+  if (/^SELECT\s+1\b/i.test(trimmed)) {
+    return { rows: [{ '?column?': 1 }] };
+  }
+  if (/^SELECT\s+doc_id,\s*data\s+FROM\s+gda_documents\s+WHERE\s+collection=\$1/i.test(trimmed)) {
+    const colName = String(params?.[0] ?? '');
+    const col = memoryCollections.get(colName);
+    if (!col) return { rows: [] };
+    const rows = [...col.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([doc_id, data]) => ({ doc_id, data: structuredClone(data) }));
+    return { rows };
+  }
+  return { rows: [] };
+}
+
+function createMemoryPool(): Pool {
+  const stub = {
+    query: (sql: string, params?: unknown[]) => memoryQuery(sql, params),
+    connect: async () => ({
+      query: (sql: string, params?: unknown[]) => memoryQuery(sql, params),
+      release: () => {},
+    }),
+    end: async () => {},
+    on: () => stub,
+  };
+  return stub as unknown as Pool;
+}
+
 const password = process.env.PG_PASSWORD_FILE
   ? readFileSync(process.env.PG_PASSWORD_FILE, 'utf8').trim()
   : process.env.PGPASSWORD;
-export const pool = new Pool({
-  ...(process.env.DATABASE_URL ? { connectionString: process.env.DATABASE_URL } : {}),
-  ...(password ? { password } : {}),
-  max: Number(process.env.PG_POOL_MAX || 8),
-  connectionTimeoutMillis: 10000,
-  idleTimeoutMillis: 30000,
-  statement_timeout: 120000,
-  application_name: 'gda-vps',
-});
-pool.on('error', err => console.error('Conexão PostgreSQL indisponível:', (err as {code?:string}).code || 'DATABASE_ERROR'));
+export const pool: Pool = isMemoryStore
+  ? createMemoryPool()
+  : new Pool({
+      ...(process.env.DATABASE_URL ? { connectionString: process.env.DATABASE_URL } : {}),
+      ...(password ? { password } : {}),
+      max: Number(process.env.PG_POOL_MAX || 8),
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 30000,
+      statement_timeout: 120000,
+      application_name: 'gda-vps',
+    });
+if (!isMemoryStore) {
+  pool.on('error', err => console.error('Conexão PostgreSQL indisponível:', (err as {code?:string}).code || 'DATABASE_ERROR'));
+}
 
 export async function ensureSchema(): Promise<void> {
+  if (isMemoryStore) {
+    if (!memoryNoticeLogged) {
+      memoryNoticeLogged = true;
+      console.warn('[Dev] PostgreSQL não configurado — executando com armazenamento em memória local.');
+    }
+    return;
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -115,6 +227,10 @@ export class DocumentReference {
   constructor(public readonly collectionName: string, public readonly id: string) { validName(collectionName); validName(id); }
   get path(): string { return `${this.collectionName}/${this.id}`; }
   async read(executor: Executor): Promise<DocumentSnapshot> {
+    if (isMemoryStore) {
+      const stored = memoryCollections.get(this.collectionName)?.get(this.id);
+      return new DocumentSnapshot(this, stored === undefined ? undefined : structuredClone(stored));
+    }
     const r = await executor.query('SELECT data FROM gda_documents WHERE collection=$1 AND doc_id=$2', [this.collectionName, this.id]);
     return new DocumentSnapshot(this, r.rows[0]?.data);
   }
@@ -144,7 +260,55 @@ export class Query {
     return new Query(this.collectionName, this.filters, this.ordering, n, this.fields);
   }
   select(...fields: string[]): Query { return new Query(this.collectionName, this.filters, this.ordering, this.take, fields); }
+  private readFromMemory(): QuerySnapshot {
+    const col = memoryCollections.get(this.collectionName);
+    if (!col || col.size === 0) return new QuerySnapshot([]);
+    let entries = [...col.entries()].filter(([, doc]) => {
+      for (const f of this.filters) {
+        const val = getPathValue(doc, f.field);
+        if (f.op === 'array-contains') {
+          if (!Array.isArray(val) || !val.some(el => deepEqual(el, f.value))) return false;
+        } else if (f.op === '==') {
+          if (val === undefined || !deepEqual(val, f.value)) return false;
+        } else {
+          if (val === undefined || jsonTypeOf(val) !== jsonTypeOf(f.value)) return false;
+          const cmp = compareJsonValues(val, f.value);
+          if (f.op === '>' && !(cmp > 0)) return false;
+          if (f.op === '>=' && !(cmp >= 0)) return false;
+          if (f.op === '<' && !(cmp < 0)) return false;
+          if (f.op === '<=' && !(cmp <= 0)) return false;
+        }
+      }
+      for (const o of this.ordering) {
+        if (getPathValue(doc, o.field) === undefined) return false;
+      }
+      return true;
+    });
+
+    const idDir = this.ordering.at(-1)?.direction === 'desc' ? -1 : 1;
+    entries.sort(([idA, docA], [idB, docB]) => {
+      for (const o of this.ordering) {
+        const cmp = compareJsonValues(getPathValue(docA, o.field), getPathValue(docB, o.field));
+        if (cmp !== 0) return o.direction === 'desc' ? -cmp : cmp;
+      }
+      return idA < idB ? -idDir : idA > idB ? idDir : 0;
+    });
+
+    if (this.take !== undefined) entries = entries.slice(0, this.take);
+
+    return new QuerySnapshot(entries.map(([docId, raw]) => {
+      let data: DocumentData;
+      if (this.fields) {
+        data = {};
+        for (const field of this.fields) if (Object.hasOwn(raw, field)) data[field] = structuredClone(raw[field]);
+      } else {
+        data = structuredClone(raw);
+      }
+      return new QueryDocumentSnapshot(new DocumentReference(this.collectionName, docId), data);
+    }));
+  }
   async read(executor: Executor): Promise<QuerySnapshot> {
+    if (isMemoryStore) return this.readFromMemory();
     const values: unknown[] = [this.collectionName];
     const param = (value: unknown) => { values.push(value); return `$${values.length}`; };
     const clauses = ['collection=$1'];
@@ -201,6 +365,44 @@ export class Transaction {
   delete(ref: DocumentReference): this { this.operations.push({ kind: 'delete', ref }); return this; }
   async flush(): Promise<void> {
     await this.reads;
+    if (isMemoryStore) {
+      // Validate and stage all mutations before committing so any failure leaves memory untouched.
+      const staged = new Map<string, DocumentData | null>();
+      const readCurrent = (ref: DocumentReference): DocumentData | undefined => {
+        const key = `${ref.collectionName}\0${ref.id}`;
+        if (staged.has(key)) {
+          const val = staged.get(key);
+          return val === null ? undefined : val;
+        }
+        return memoryCollections.get(ref.collectionName)?.get(ref.id);
+      };
+      for (const op of this.operations) {
+        const key = `${op.ref.collectionName}\0${op.ref.id}`;
+        if (op.kind === 'delete') {
+          staged.set(key, null);
+          continue;
+        }
+        let data = op.data!;
+        if (op.merge || op.kind === 'update') {
+          const existing = readCurrent(op.ref);
+          if (op.kind === 'update' && existing === undefined) throw new Error('Documento não encontrado para atualização.');
+          data = op.kind === 'update' ? updateFields(existing!, data) : mergeMaps(existing || {}, data);
+        }
+        const parsed = JSON.parse(json(data)) as DocumentData;
+        staged.set(key, parsed);
+      }
+      for (const [key, value] of staged.entries()) {
+        const sep = key.indexOf('\0');
+        const colName = key.slice(0, sep);
+        const docId = key.slice(sep + 1);
+        if (value === null) {
+          memoryCollections.get(colName)?.delete(docId);
+        } else {
+          getMemoryCollection(colName).set(docId, value);
+        }
+      }
+      return;
+    }
     for (const op of this.operations) {
       const keys = [op.ref.collectionName, op.ref.id];
       if (op.kind === 'delete') { await this.client.query('DELETE FROM gda_documents WHERE collection=$1 AND doc_id=$2', keys); continue; }
@@ -231,6 +433,22 @@ export const store = {
   collection(name: string): CollectionReference { return new CollectionReference(name); },
   batch(): WriteBatch { return new WriteBatch(); },
   async runTransaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
+    if (isMemoryStore) {
+      const execute = async (): Promise<T> => {
+        const client = await pool.connect();
+        try {
+          const tx = new Transaction(client);
+          const result = await fn(tx);
+          await tx.flush();
+          return result;
+        } finally {
+          client.release();
+        }
+      };
+      const run = memoryTxQueue.then(execute, execute);
+      memoryTxQueue = run.then(() => undefined, () => undefined);
+      return run;
+    }
     const client = await pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');

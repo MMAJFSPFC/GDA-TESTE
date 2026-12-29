@@ -4,7 +4,7 @@
   "version": "1.0.9-vps.1",
   "type": "module",
   "scripts": {
-    "dev": "node --import tsx --watch server.ts",
+    "dev": "node --import tsx server.ts",
     "start": "node --import tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",

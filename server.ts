@@ -3,7 +3,7 @@ import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'node:fs';
-import { pool } from './server/postgresDocumentStore.ts';
+import { pool, isMemoryStore } from './server/postgresDocumentStore.ts';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { initDatabase, isDatabaseConnectionError } from './server/database.ts';
@@ -72,14 +72,17 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
 async function startServer() {
   await initDatabase();
 
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT =
+    process.env.npm_lifecycle_event === 'dev' || isMemoryStore
+      ? 3000
+      : Number(process.env.PORT) || 3000;
   const distDir = path.resolve(process.cwd(), 'dist');
   const isProd =
     process.env.NODE_ENV === 'production' ||
     (process.env.npm_lifecycle_event !== 'dev' && fs.existsSync(path.join(distDir, 'index.html')));
 
   if (!isProd) {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const hmrDisabled = process.env.DISABLE_HMR === 'true' || isMemoryStore;
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -127,7 +130,7 @@ async function startServer() {
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `ArmazémPro WMS rodando na porta ${PORT} (${isProd ? 'produção' : 'desenvolvimento'}) · PostgreSQL local ativo`
+      `ArmazémPro WMS rodando na porta ${PORT} (${isProd ? 'produção' : 'desenvolvimento'}) · ${isMemoryStore ? 'armazenamento em memória (preview)' : 'PostgreSQL local ativo'}`
     );
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {

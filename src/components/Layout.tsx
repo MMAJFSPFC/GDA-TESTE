@@ -18,6 +18,7 @@ import {
   AlertCircle,
   KeyRound,
   ScanBarcode,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../utils/api';
@@ -37,7 +38,8 @@ export type PageId =
   | 'improper'
   | 'expiry'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'update-test';
 
 interface NavItem {
   id: PageId;
@@ -59,6 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'expiry', label: 'Controle de Vencimento', icon: CalendarClock },
   { id: 'reports', label: 'Relatórios', icon: FileBarChart2 },
   { id: 'settings', label: 'Configurações & Auditoria', icon: Settings },
+  { id: 'update-test', label: 'Teste de Atualização', icon: RefreshCw },
 ];
 
 interface GlobalSearchResult {
